@@ -7,11 +7,69 @@
 
 import {array, ignoreBenignErrors} from '../helpers.js';
 import {LitVirtualizer} from '../../lit-virtualizer.js';
-import {nothing} from 'lit';
+import {nothing, render} from 'lit';
 import {expect, html, fixture} from '@open-wc/testing';
+import {
+  virtualize,
+  virtualizerRef,
+  VirtualizerHostElement,
+} from '../../virtualize.js';
 
 describe('Virtualizer re-renders properly after changes to the `items` array', () => {
   ignoreBenignErrors(beforeEach, afterEach);
+
+  for (const length of [50, 0]) {
+    it(`should keep callback indices in bounds when re-rendered before a shorter ${length}-item list is laid out`, async () => {
+      const host = (await fixture(html`
+        <div style="height: 200px; overflow: auto;"></div>
+      `)) as VirtualizerHostElement;
+      const invalidIndices: number[] = [];
+      const update = (items: Array<{name: string}>) =>
+        render(
+          virtualize({
+            scroller: true,
+            items,
+            keyFunction: (item, index) => {
+              if (item === undefined) {
+                invalidIndices.push(index);
+                return index;
+              }
+              return item.name;
+            },
+            renderItem: (item, index) => {
+              if (item === undefined) {
+                invalidIndices.push(index);
+                return html``;
+              }
+              return html`<div style="height: 20px;">${item.name}</div>`;
+            },
+          }),
+          host
+        );
+
+      update(array(100).map((i) => ({name: `Item ${i}`})));
+      await host[virtualizerRef]!.layoutComplete;
+      host.scrollBy(0, 100000);
+      await host[virtualizerRef]!.layoutComplete;
+      expect(host.textContent).to.contain('Item 99');
+
+      const items = array(length).map((i) => ({name: `Thing ${i}`}));
+      update(items);
+      // An unrelated render can run before the asynchronous layout has
+      // published the shorter array's new range.
+      update(items);
+      expect(invalidIndices).to.deep.equal([]);
+
+      await host[virtualizerRef]!.layoutComplete;
+      if (length > 0) {
+        expect(host.textContent).to.contain(`Thing ${length - 1}`);
+      } else {
+        expect(
+          host.querySelectorAll(':scope > :not([virtualizer-sizer])')
+        ).to.have.length(0);
+      }
+    });
+  }
 
   it('should not produce an out-of-bounds error when the number of items is reduced', async () => {
     interface NamedItem {
